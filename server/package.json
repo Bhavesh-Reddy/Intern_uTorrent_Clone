@@ -1,0 +1,26 @@
+{
+  "name": "utorrent-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.15"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test --test-force-exit dist/test/units.test.js dist/test/swarm.test.js",
+    "tracker": "node dist/src/tracker-main.js",
+    "node": "node dist/src/main.js"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^4.22.3",
+    "mongodb": "^6.22.0",
+    "mysql2": "^3.27.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^20.19.43",
+    "typescript": "5.7"
+  }
+}

@@ -1,0 +1,80 @@
+<nav class="menubar">
+  <button (click)="menuBar($event, fileMenu())">File</button>
+  <button (click)="menuBar($event, optionsMenu())">Options</button>
+  <button (click)="menuBar($event, helpMenu())">Help</button>
+</nav>
+
+<div class="toolbar" role="toolbar">
+  <button title="Add Torrent" aria-label="Add Torrent" (click)="openFile()"><app-icon name="add"/></button>
+  <button title="Add Torrent from URL" aria-label="Add Torrent from URL" (click)="store.dialog.set({ kind: 'add-url' })"><app-icon name="link"/></button>
+  <button title="Create New Torrent" aria-label="Create New Torrent" (click)="store.dialog.set({ kind: 'create' })"><app-icon name="create"/></button>
+  <hr>
+  <button title="Remove" aria-label="Remove" [disabled]="!store.selected().length" (click)="remove()"><app-icon name="remove"/></button>
+  <hr>
+  <button title="Start" aria-label="Start" class="go" [disabled]="!store.selected().length" (click)="store.act('start')"><app-icon name="start" [solid]="true"/></button>
+  <button title="Pause" aria-label="Pause" [disabled]="!store.selected().length" (click)="store.act('pause')"><app-icon name="pause"/></button>
+  <button title="Stop" aria-label="Stop" [disabled]="!store.selected().length" (click)="store.act('stop')"><app-icon name="stop" [solid]="true"/></button>
+  <hr>
+  <button title="Preferences" aria-label="Preferences" (click)="store.dialog.set({ kind: 'preferences' })"><app-icon name="settings"/></button>
+  <label class="search"><app-icon name="search"/><input type="text" placeholder="Filter by name" aria-label="Filter by name" [value]="store.search()" (input)="store.search.set($any($event.target).value)"></label>
+</div>
+<input #picker type="file" accept=".torrent" hidden (change)="picked($event)">
+
+<main>
+  <aside [style.width.px]="sidebarWidth()">
+    @for (f of filters; track f.id; let first = $first) {
+      <button [class.child]="!first" [class.selected]="store.filter() === f.id" (click)="store.filter.set(f.id)">
+        <app-icon [name]="f.icon" [style.color]="f.color"/>{{ f.title }} ({{ counts()[f.id] }})
+      </button>
+    }
+    @if (store.labels().length) {
+      <p>Labels</p>
+      @for (l of store.labels(); track l) {
+        <button class="child" [class.selected]="store.filter() === 'label:' + l" (click)="store.filter.set($any('label:' + l))"><app-icon name="label"/>{{ l }} ({{ labelCount(l) }})</button>
+      }
+    }
+  </aside>
+  <div class="split v" (pointerdown)="drag($event, 'sidebar')"></div>
+  <section>
+    <app-torrent-list/>
+    <div class="split h" (pointerdown)="drag($event, 'details')"></div>
+    <app-details [style.height.px]="detailsHeight()"/>
+  </section>
+</main>
+
+<footer>
+  @if (store.stats(); as s) {
+    @if (store.connected()) { <span class="node">{{ store.node() }}</span> } @else { <span class="node error">Not connected to the client</span> }
+    @if (runningJob(); as j) {
+      <button class="job" (click)="store.dialog.set({ kind: 'create' })">{{ j.stage === 'hashing' ? 'Hashing' : 'Compressing' }} {{ j.name }}: {{ (j.done / j.total * 100).toFixed(1) }}%</button>
+    }
+    <span class="gap"></span>
+    <span>DHT: {{ s.dht_nodes }} {{ s.dht_nodes === 1 ? 'node' : 'nodes' }}</span>
+    <span>Disk: {{ s.disk_free | bytes }} free</span>
+    <span>D: {{ s.dl_speed_bps | speed: false }}  T: {{ s.downloaded | bytes }}</span>
+    <span>U: {{ s.ul_speed_bps | speed: false }}  T: {{ s.uploaded | bytes }}</span>
+  } @else { <span class="node">Connecting...</span> }
+</footer>
+
+@switch (store.dialog()?.kind) {
+  @case ('add-url') { <app-add-url-dialog [initial]="initialMagnet"/> }
+  @case ('add') { <app-add-dialog/> }
+  @case ('create') { <app-create-dialog/> }
+  @case ('remove') { <app-remove-dialog/> }
+  @case ('limits') { <app-limits-dialog/> }
+  @case ('label') { <app-label-dialog/> }
+  @case ('preferences') { <app-preferences-dialog/> }
+  @case ('about') { <app-about-dialog/> }
+}
+@if (store.notice()) { <app-message-dialog/> }
+
+@if (store.menu(); as m) {
+  <div class="menu-back" (mousedown)="store.menu.set(undefined)" (contextmenu)="$event.preventDefault(); store.menu.set(undefined)"></div>
+  <div class="menu" role="menu" [style.left.px]="menuLeft(m.x)" [style.top.px]="menuTop(m.y, m.items)">
+    @for (i of m.items; track $index) {
+      @if (i) {
+        <button role="menuitem" [disabled]="i.disabled" [class.bold]="i.bold" (click)="store.menu.set(undefined); i.action?.()"><b>{{ i.checked ? '✓' : '' }}</b>{{ i.label }}</button>
+      } @else { <hr> }
+    }
+  </div>
+}
