@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { ApiService } from './api.service';
+import { ApiService, CLIENT_URL, HOSTED } from './api.service';
 import { BytesPipe, DurationPipe, SpeedPipe, statusText } from './format';
 import { IconComponent } from './icon.component';
 import { Torrent } from './models';
@@ -62,7 +62,7 @@ const COLUMNS: Column[] = [
         </tbody>
       </table>
       @if (rows().length === 0) {
-        <div class="empty">{{ store.torrents().length === 0 ? 'No torrents. Use File > Create New Torrent to share a file, or File > Add Torrent from URL to download one.' : 'No torrents match this view.' }}</div>
+        <div class="empty">{{ emptyText() }}</div>
       }
     </div>`,
   styles: `
@@ -81,6 +81,10 @@ export class TorrentListComponent {
   readonly status = statusText;
   private anchor = 0;
 
+  readonly emptyText = computed(() => {
+    if (!this.store.stats()) return HOSTED ? `No client found at ${CLIENT_URL}. Start it on this computer, and allow this page to access the local network if the browser asks.` : 'Connecting...';
+    return this.store.torrents().length ? 'No torrents match this view.' : 'No torrents. Use File > Create New Torrent to share a file, or File > Add Torrent from URL to download one.';
+  });
   readonly order = computed(() => new Map(this.store.torrents().map((t, i) => [t.info_hash, i + 1])));
   readonly rows = computed(() => {
     const { id, down } = this.sort();

@@ -3,7 +3,13 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { FolderListing, Job, JobRequest, LogLine, Peer, PieceMap, Settings, SpeedSample, TorrentDetails, TorrentFile, Trackers } from './models';
 
-const BASE = '/api/v1';
+/**
+ * The page served by a client (or by ng serve) uses that client. The copy on Vercel has no client
+ * behind it, so it connects to the one on the visitor's own computer. ?client=3002 selects another port.
+ */
+export const HOSTED = !['localhost', '127.0.0.1'].includes(location.hostname);
+export const CLIENT_URL = `http://localhost:${/^\d{1,5}$/.exec(new URLSearchParams(location.search).get('client') ?? '')?.[0] ?? '3001'}`;
+export const BASE = `${HOSTED ? CLIENT_URL : ''}/api/v1`;
 const SLICE = 16 * 1024 * 1024;
 
 export interface AddRequest { uri?: string; torrent?: string; save_path?: string; hold: boolean; sequential: boolean }

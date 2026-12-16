@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": { "node": "20.x || 22.x" },
   "scripts": {
     "setup": "npm --prefix server install && npm --prefix client install && npm run build",
     "build": "npm --prefix server run build && npm --prefix client run build",
     "start": "node scripts/start.mjs",
+    "jenkins": "node scripts/jenkins.mjs",
     "test": "npm --prefix server test",
     "generate": "node server/dist/src/tools/generate.js",
     "compress": "node server/dist/src/tools/compress.js",

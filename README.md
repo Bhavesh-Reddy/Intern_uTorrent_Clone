@@ -133,17 +133,17 @@ that belong to the unselected file are kept in the state folder, not in the down
 
 `npm test` runs the tests. They start real clients and trackers on local ports.
 
-### Differences from the design document
+### Where the data is kept
 
-`utorrent_system_design.md` describes a C++ client. The classes and their responsibilities were kept,
-with these changes:
+- **MySQL**: torrents, their files and priorities, trackers, jobs and settings.
+- **MongoDB**: torrent metadata, piece history, logs, speed samples and the tracker's list of peers.
+  Everything except the metadata expires by itself after a while.
+- **Disk**: the shared and downloaded files, and a small `.resume` file for each torrent that records
+  which pieces are complete.
 
-- Node.js instead of C++20. Hashing and compression run outside the main thread.
-- The tracker keeps its swarms in MongoDB with an expiry index instead of Redis.
-- MySQL and MongoDB hold what the desktop client keeps in its own files. Piece progress stays in
-  `.resume` files as designed.
+### Not implemented
 
-Not implemented: uTP, encrypted connections, automatic router port forwarding, local peer discovery,
+uTP, encrypted connections, automatic router port forwarding, local peer discovery,
 and BitTorrent v2 hashes.
 
 ## Using two computers
@@ -154,8 +154,90 @@ computers in the same network, set on each one in `.env`:
 - `BIND_ADDRESS=0.0.0.0`
 - in `TRACKERS` and `DHT_BOOTSTRAP`, the address of the computer that runs the tracker instead of 127.0.0.1
 
-Allow ports 6881, 6882, 6969 and 6970 in the firewall. The web interface has no login, so it always
+Allow ports 6881, 6882, 6969 and 6970 in the firewall. The client has no login, so its API always
 stays limited to the computer it runs on.
+
+## Deployment
+
+Live address: https://utorrent-clone.vercel.app
+
+The project has two halves, and only one of them is on the internet.
+
+| Part | Where it runs | Why |
+|---|---|---|
+| Web interface (Angular) | Vercel | After the build it is only HTML, CSS and JavaScript files, which Vercel hands to the browser |
+| Client, tracker, MySQL, MongoDB | Your own computer | They run all the time, keep TCP and UDP connections open and store files of many GB. Vercel does not offer that |
+
+No containers are involved. Node.js, the databases and Jenkins run directly on the computer.
+
+### What happens when the live address is opened
+
+    1. browser  <--  Vercel                            the page: HTML, CSS, JavaScript
+    2. browser  <->  http://localhost:3001             the client on the same computer (npm start)
+    3. client   <->  tracker and other clients         BitTorrent
+
+1. The browser downloads the page from Vercel. Vercel's work ends here.
+2. The page now runs in the browser and calls the client on that same computer. The torrent list, the
+   progress and every button use this connection.
+3. The client does the real work: compressing, hashing, uploading and downloading.
+
+Torrents, files and magnet links therefore never pass through Vercel. On a computer where the client is
+not running, the page opens but shows "No client found". The interface at http://localhost:3001 is the
+same one, delivered by the client instead of by Vercel, and works without internet access.
+
+### Using the live address
+
+1. Set `WEB_ORIGIN=https://utorrent-clone.vercel.app` in `.env` and run `npm start`.
+2. Open the live address. Chrome asks whether the page may access the local network: allow it.
+3. The page shows peer1. Add `?client=3002` to the address for peer2.
+
+`WEB_ORIGIN` lets that address control the client, including reading and deleting files. Every other web
+site is refused. Clear the setting before deleting the Vercel project, because someone else could then
+take the name.
+
+### How a new version gets there
+
+Jenkins is a program that repeats the same steps for every change, so nobody has to deploy by hand. It
+runs on your own computer too.
+
+    git push  ->  GitHub  ->  Jenkins: Install, Build, Test, Deploy, Check  ->  Vercel
+
+| Step | What happens |
+|---|---|
+| Detect | Jenkins asks GitHub every two minutes whether `main` has a new commit, and downloads it |
+| Install | Downloads the packages of the server and the interface |
+| Build | Compiles both. This finds type errors |
+| Test | Runs `npm test` |
+| Deploy | `vercel deploy --prod` sends the source code to Vercel. Vercel builds the interface and moves the live address to the new version |
+| Check | Opens the live address and expects an answer without an error |
+
+If a step fails, the following ones are skipped. When the tests fail, nothing is deployed and the live
+site stays as it was. Vercel's own automatic deployment is switched off in `vercel.json`, because it
+would publish a commit without waiting for the tests.
+
+This updates only the interface on Vercel. For a change in the server, run `git pull`, `npm run setup`
+and `npm start` on the computer where the client runs.
+
+### Setting up Jenkins
+
+1. `npm install --global vercel@latest`, then `vercel login`. Jenkins deploys with this sign-in. On a
+   computer without one, set the environment variable `VERCEL_TOKEN` instead.
+2. Fill in the Jenkins and Vercel lines of `.env`.
+3. `npm run jenkins`, and keep the window open: commits are only noticed while Jenkins runs. The first
+   run downloads Jenkins, Java 21 and the plugins to `JENKINS_DIR`. It requires Windows.
+4. Open http://localhost:8090 and sign in as `admin`. The password is generated at the first start and
+   stored in `JENKINS_DIR\secrets\JENKINS_ADMIN_PASSWORD`. To change it, edit that file and restart.
+
+| File | Contents |
+|---|---|
+| `vercel.json` | How Vercel builds the interface |
+| `Jenkinsfile` | The steps of the pipeline |
+| `jenkins/casc.yaml` | Jenkins settings, user and job, applied at every start |
+| `jenkins/plugins.txt` | Plugins |
+| `scripts/jenkins.mjs` | Downloads and starts Jenkins |
+
+Jenkins runs the code of every commit on `main` with the rights of the user who started it, so only
+trusted people should be able to push there.
 
 ## Notes
 

@@ -9,7 +9,7 @@ import type { Session } from '../session.js';
 import type { UploadStore } from '../uploads.js';
 import { details, files, peers, pieces, summary, trackers } from './views.js';
 
-interface Deps { session: Session; uploads: UploadStore; db: Repository; events: EventStore; nodeName: string; staticDir: string }
+interface Deps { session: Session; uploads: UploadStore; db: Repository; events: EventStore; nodeName: string; staticDir: string; webOrigins: string[] }
 
 const wrap = (fn: (req: Request, res: Response) => unknown) => (req: Request, res: Response, next: NextFunction): void => {
   Promise.resolve().then(() => fn(req, res)).catch(next);
@@ -29,23 +29,37 @@ const SETTINGS = ['download_dir', 'ul_limit_bps', 'dl_limit_bps', 'max_peers', '
 
 /**
  * The API can read and delete local files and has no login. Binding to loopback keeps other
- * computers out; these checks keep out other web sites open in the same browser.
+ * computers out; these checks keep out other web sites open in the same browser, except the
+ * hosted copies of the interface listed in WEB_ORIGIN.
  */
-function sameMachineOnly(req: Request, res: Response, next: NextFunction): void {
+export function trustedPagesOnly(webOrigins: string[]) {
   const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
-  const origin = req.headers.origin;
-  const trusted = origin === undefined || (URL.canParse(origin) && local.test(new URL(origin).host));
-  if (!local.test(req.headers.host ?? '') || !trusted) {
-    res.status(403).json({ error: 'Requests are only accepted from this computer' });
-    return;
-  }
-  next();
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const origin = req.headers.origin;
+    const hosted = origin !== undefined && webOrigins.includes(origin);
+    const trusted = origin === undefined || hosted || (URL.canParse(origin) && local.test(new URL(origin).host));
+    if (!local.test(req.headers.host ?? '') || !trusted) {
+      res.status(403).json({ error: 'Requests are only accepted from this computer' });
+      return;
+    }
+    if (hosted) {
+      res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
+      if (req.method === 'OPTIONS') {
+        res.set({
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE', 'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Max-Age': '600',
+        }).status(204).end();
+        return;
+      }
+    }
+    next();
+  };
 }
 
 export function createApi(d: Deps): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  app.use(sameMachineOnly);
+  app.use(trustedPagesOnly(d.webOrigins));
   const api = express.Router();
   const json = express.json({ limit: '32mb' });
   const { session } = d;

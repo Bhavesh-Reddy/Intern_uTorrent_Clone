@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import express from 'express';
+import { trustedPagesOnly } from '../src/api/server.js';
 import { decode, encode, rawValue } from '../src/bencode/bencode.js';
 import { compressFile, decompressFile } from '../src/compression/codec.js';
 import { CHUNK } from '../src/compression/format.js';
@@ -140,4 +142,27 @@ test('chunked compression: round trip, readable by standard gzip, detects damage
   assert.equal((await compressFile(pool, src, gz)).original, 0);
   await decompressFile(pool, gz, out);
   assert.equal((await readFile(out)).length, 0);
+});
+
+test('the API answers only local pages and the configured web address', async () => {
+  const app = express().use(trustedPagesOnly(['https://ui.example'])).get('/', (_req, res) => { res.send('ok'); });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+  const ask = (origin?: string, method = 'GET') => fetch(url, { method, headers: origin ? { Origin: origin } : {} });
+  try {
+    assert.equal((await ask()).status, 200);
+    assert.equal((await ask('http://localhost:4200')).status, 200);
+    const hosted = await ask('https://ui.example');
+    assert.equal(hosted.status, 200);
+    assert.equal(hosted.headers.get('access-control-allow-origin'), 'https://ui.example');
+    assert.equal((await ask('https://ui.example', 'OPTIONS')).status, 204);
+    for (const bad of ['https://other.example', 'https://ui.example.evil.test', 'http://ui.example', 'null']) {
+      for (const method of ['GET', 'OPTIONS']) {
+        const r = await ask(bad, method);
+        assert.equal(r.status, 403, bad);
+        assert.equal(r.headers.get('access-control-allow-origin'), null);
+      }
+    }
+  } finally { server.close(); server.closeAllConnections(); }
 });

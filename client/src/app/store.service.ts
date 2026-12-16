@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { ApiService } from './api.service';
+import { ApiService, BASE } from './api.service';
 import { Job, Snapshot, Stats, Torrent } from './models';
 
 export type Filter = 'all' | 'downloading' | 'seeding' | 'completed' | 'active' | 'inactive' | `label:${string}`;
@@ -57,8 +57,10 @@ export class StoreService {
   /** The torrent shown in the lower pane. */
   readonly current = computed(() => this.selected()[0]);
 
-  constructor() {
-    const stream = new EventSource('/api/v1/stream');
+  constructor() { this.connect(); }
+
+  private connect(): void {
+    const stream = new EventSource(`${BASE}/stream`);
     stream.onmessage = (m: MessageEvent<string>) => {
       const s = JSON.parse(m.data) as Snapshot;
       this.connected.set(true);
@@ -67,7 +69,11 @@ export class StoreService {
       this.jobs.set(s.jobs);
       this.stats.set(s.stats);
     };
-    stream.onerror = () => this.connected.set(false); // EventSource reconnects by itself
+    stream.onerror = () => {
+      this.connected.set(false);
+      // EventSource reconnects by itself after a lost connection, but gives up after an error response.
+      if (stream.readyState === EventSource.CLOSED) setTimeout(() => this.connect(), 5000);
+    };
   }
 
   /** Runs an API call and shows its error, if any, in a message box. */

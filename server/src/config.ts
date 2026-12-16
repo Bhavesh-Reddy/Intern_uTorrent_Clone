@@ -14,6 +14,9 @@ const num = (k: string, d: number): number => {
 };
 const list = (k: string, d: string): string[] => str(k, d).split(',').map((s) => s.trim()).filter(Boolean);
 
+const webOrigins = list('WEB_ORIGIN', '');
+for (const o of webOrigins) if (!URL.canParse(o) || new URL(o).origin !== o || !o.startsWith('https://')) throw new Error(`WEB_ORIGIN: "${o}" must look like https://name.vercel.app`);
+
 const nodeName = str('NODE_NAME', 'peer1');
 if (!/^[a-z0-9_]{1,32}$/.test(nodeName)) throw new Error('NODE_NAME may only contain a-z, 0-9 and _');
 
@@ -22,6 +25,8 @@ export const config = {
   /** Address the web UI listens on. It has no login, so keep it on loopback. */
   apiHost: '127.0.0.1',
   apiPort: num('API_PORT', 3001),
+  /** Addresses of the hosted interface. These pages get full control of this client. */
+  webOrigins,
   /** Address for peer, tracker and DHT traffic. Use 0.0.0.0 to accept other computers. */
   bindAddress: str('BIND_ADDRESS', '127.0.0.1'),
   peerPort: num('PEER_PORT', 6881),

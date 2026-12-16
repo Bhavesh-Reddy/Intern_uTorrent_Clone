@@ -47,9 +47,11 @@ export class AppComponent {
 
   constructor() {
     // The browser forwards magnet: links here once this page is registered as their handler.
-    this.initialMagnet = new URLSearchParams(location.search).get('magnet') ?? '';
+    const url = new URL(location.href);
+    this.initialMagnet = url.searchParams.get('magnet') ?? '';
     if (this.initialMagnet) {
-      history.replaceState(null, '', location.pathname);
+      url.searchParams.delete('magnet');
+      history.replaceState(null, '', url);
       this.store.dialog.set({ kind: 'add-url' });
     }
   }

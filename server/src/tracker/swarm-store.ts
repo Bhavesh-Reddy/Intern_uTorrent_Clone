@@ -11,7 +11,7 @@ interface SwarmPeer {
 
 export interface SwarmStats { seeders: number; leechers: number }
 
-/** Swarm membership. A TTL index drops peers that stop announcing, as in the design (45 min). */
+/** Swarm membership. A TTL index drops peers that stop announcing for 45 minutes. */
 export class SwarmStore {
   private constructor(private readonly peers: Collection<SwarmPeer>) {}
 

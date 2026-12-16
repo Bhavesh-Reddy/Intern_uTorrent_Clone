@@ -16,7 +16,7 @@ const events = await EventStore.open(config.mongoUrl, config.mongoDatabase).catc
 const session = new Session(config, db, events);
 await session.start().catch(giveUp('Cannot start the client'));
 
-const app = createApi({ session, db, events, uploads: new UploadStore(session.stagingDir), nodeName: config.nodeName, staticDir: join(ROOT, 'client/dist/client/browser') });
+const app = createApi({ session, db, events, uploads: new UploadStore(session.stagingDir), nodeName: config.nodeName, webOrigins: config.webOrigins, staticDir: join(ROOT, 'client/dist/client/browser') });
 const http = createServer(app);
 http.requestTimeout = 0; // large uploads legitimately take longer than five minutes
 http.on('error', giveUp('Cannot start the web interface'));
