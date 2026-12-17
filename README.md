@@ -1,248 +1,260 @@
 # uTorrent Clone
 
-A BitTorrent client with a web interface modelled on uTorrent. It compresses a file, splits it into
-verified pieces, shares it through a magnet link, and lets the other side download all of it or only
-the files it wants.
+A BitTorrent client with a web interface modelled on uTorrent. It compresses a file, cuts it into pieces,
+shares it through a magnet link, and lets the other side download all of it or only chosen episodes.
+The BitTorrent engine is written from scratch; no torrent library is used.
 
-The BitTorrent engine (wire protocol, trackers, DHT, piece selection, choking) is written from scratch
-in `server/src`. No torrent library is used.
-
-| Part | Technology |
+| Technology | Used for |
 |---|---|
-| Web interface | Angular 19 |
-| Client, tracker, compression | Node.js 20, TypeScript |
-| Torrents, files, trackers, jobs, settings | MySQL / MariaDB |
-| Metadata, piece history, logs, speed samples, tracker swarm | MongoDB |
+| Angular 19 | Web interface |
+| Node.js 20, TypeScript | Client, tracker, compression, API |
+| MySQL / MariaDB | Torrents, files and priorities, trackers, jobs, settings |
+| MongoDB | Torrent metadata, piece history, logs, speed samples, the tracker's list of peers |
+
+## Local version and Vercel version
+
+It is the same Angular interface. Only the place the page is loaded from differs. The client, the tracker
+and the databases always run on your own computer.
+
+    Local     browser  -- page and API -->  http://localhost:3001  (client)
+
+    Vercel    browser  -- page ---------->  https://utorrent-clone.vercel.app
+              browser  -- API ----------->  http://localhost:3001  (the same client)
+
+| | Local | Vercel |
+|---|---|---|
+| Address of peer1 | http://localhost:3001 | https://utorrent-clone.vercel.app |
+| Address of peer2 | http://localhost:3002 | https://utorrent-clone.vercel.app/?client=3002 |
+| Who delivers the page | The client (Express, from `client/dist`) | Vercel |
+| Who does the work | The client on this computer | The client on this computer |
+| `npm start` needed | Yes, otherwise the page does not open | Yes, otherwise the page shows "No client found" |
+| Internet needed | No | Yes, to load the page |
+| Browser permission | None | Chrome asks to allow local network access |
+| Setting needed | None | `WEB_ORIGIN` in `.env` |
+| New version | `npm run build`, then `npm start` again | Jenkins deploys it after a commit |
+
+**Why not everything on Vercel?** Vercel runs server code as functions with a time limit. They cannot
+accept TCP or UDP connections from other peers and have no permanent disk for a 20 GB file. A torrent
+client needs all of these.
+
+**Where the difference is in the code:**
+
+- `client/src/app/api.service.ts`: `HOSTED` is true when the page was not loaded from localhost. `BASE` is
+  then `http://localhost:3001/api/v1` instead of `/api/v1`.
+- `server/src/api/server.ts`: `trustedPagesOnly()` accepts local pages and the address in `WEB_ORIGIN`, and
+  answers every other website with 403.
+- `vercel.json`: tells Vercel to build only the `client` folder.
 
 ## Running it
 
-Requirements: Node.js 20, a running MySQL or MariaDB, and a running MongoDB.
+Requirements: Node.js 20, MySQL or MariaDB, and MongoDB, all running directly on the computer.
 
-1. Copy `.env.example` to `.env` and set the database connection. The example uses MariaDB on port 3307
-   with user `root` and no password. Databases and tables are created automatically.
+1. Copy `.env.example` to `.env` and set the database connection.
 2. `npm run setup` (once: installs packages and builds)
 3. `npm start`
 
-This starts a tracker and two independent clients on the same computer:
+This starts three programs. The databases are created automatically.
 
-| | Web interface | Peer port | MySQL and MongoDB database |
+| Program | Web interface | Other ports | Databases |
 |---|---|---|---|
-| peer1 | http://localhost:3001 | 6881 | `utorrent_peer1` |
-| peer2 | http://localhost:3002 | 6882 | `utorrent_peer2` |
-| tracker | | 6969 (UDP and HTTP), 6970 (DHT) | `utorrent_tracker` (MongoDB) |
+| peer1 | 3001 | 6881 (peers over TCP, DHT over UDP) | `utorrent_peer1` in MySQL and MongoDB |
+| peer2 | 3002 | 6882 | `utorrent_peer2` in MySQL and MongoDB |
+| tracker | | 6969 (HTTP and UDP), 6970 (DHT) | `utorrent_tracker` in MongoDB |
 
-`npm start -- 3` starts three clients. Press Ctrl+C to stop.
+## Demo
 
-## Demonstration
-
-### 1. Generate the data
+Generate the data beforehand. Existing files are never overwritten.
 
     npm run generate -- --size 20GB --ratio 20 --out samples/sample-20gb.bin
     npm run generate -- --size 2GB --episodes 6 --out "samples/My Series"
 
-The first command writes one 20 GB file. The second writes a folder with six episodes.
+1. **Compress and share (peer1).** File > Create New Torrent > Browse to the file > Create. The dialog
+   shows 20 GB becoming about 1 GB, then the hashing. Click Copy Magnet URI.
+2. **Download (peer2).** File > Add Torrent from URL, paste the link. The file list appears after a
+   moment, because it is not in the link: peer1 sends it. Click OK.
+3. **Watch.** The Pieces tab fills up, Peers shows the connection, Logger shows each step. The finished
+   `.gz` is extracted automatically.
+4. **One episode.** Share `samples/My Series` the same way. On peer2 click Select None, tick one episode,
+   OK. Only the pieces of that episode turn green.
+5. **Vercel.** Open the Vercel address: the same torrents are listed, because it is the same client.
 
-### 2. Compress and share (peer1)
+Transfers on one computer take seconds. Set a download limit in Options > Preferences to see more. The
+20 GB demo needs about 42 GB of disk. To repeat it, remove the torrent with "Also delete the downloaded
+files" on peer2 first.
 
-1. File > Create New Torrent.
-2. Browse to the file or folder. *Browse* reads it where it is. *Upload* sends a copy through the
-   browser first, so for a 20 GB file Browse is faster and needs less disk space.
-3. Create. The dialog shows the compression ratio and then the hashing progress.
-4. Copy Magnet URI.
-
-### 3. Download with the magnet link (peer2)
-
-1. File > Add Torrent from URL, then paste the link.
-2. The file list is not in the link. It appears once peer1 has sent it.
-3. Select None, tick one episode, OK.
-4. Watch the Pieces tab: only the pieces of that episode turn green.
-5. The finished file is extracted automatically next to the `.gz`.
-
-To get another episode later, right-click it in the Files tab and choose Normal Priority. A lower
-download limit (Options > Preferences) makes the process slow enough to follow.
+| Step, 20 GB file | Measured |
+|---|---|
+| Generate | 47 s |
+| Compress and hash | 31 s, 21,474,836,480 to 1,073,385,468 bytes (20:1) |
+| Download | 8 s, 1024 pieces of 1 MB |
 
 ## How it works
 
-### Compression
+**Compression.** The file is cut into *chunks* of 4 MB. Worker threads compress them in parallel with
+DEFLATE, each into its own gzip block. Each block stores its size, so extraction runs in parallel too. The
+result is a normal `.gz` file. The ratio depends on the data: the generator mixes random bytes with
+repeated text to reach 20:1, while videos or zip files hardly shrink. Compressing a second time hardly
+helps, because the repetition is already gone (`npm run compress -- <file> --passes 3` shows it).
 
-A file is cut into chunks of 4 MB. Worker threads compress the chunks in parallel, each into its own
-gzip block, and the blocks are written in order. Every block stores its own compressed and original
-size, so decompression can also run in parallel. The result is a normal `.gz` file that 7-Zip and
-`gunzip` can open.
+**Pieces and blocks.** The compressed data is cut again into equal *pieces* (16 kB to 16 MB, depending on
+the size). The SHA-1 hash of every piece goes into the metadata. Over the network a piece travels in
+*blocks* of 16 kB. A piece is saved only if its hash matches, otherwise it is downloaded again.
 
-Each file of a folder is compressed separately. If a whole series were one archive, nobody could
-extract episode 3 without downloading everything before it.
+**Magnet link.** `magnet:?xt=urn:btih:<info-hash>&dn=<name>&tr=<tracker>`. The info-hash is the SHA-1 of
+the metadata (names, sizes, piece hashes). The link contains no data and no file list. The client asks the
+tracker and the DHT who has this hash, gets the metadata from a peer and hashes it. If the result is the
+info-hash, the metadata is genuine, and with it every piece hash.
 
-Compression removes repetition, so the ratio depends on the data. The generator produces data that
-compresses about 20:1. Videos, photos and zip files are already compressed and hardly shrink.
-Compressing the result again does not help either, which this shows:
+**One episode.** Each file covers a known range of pieces. Files that are not selected get priority 0, and
+their pieces are never requested. Each episode is compressed separately; in one common archive, episode 3
+could not be opened without the data before it. A piece shared by two episodes is needed whole to check
+its hash, so the extra bytes are kept in the state folder.
 
-    npm run compress -- samples/file.bin --passes 3
+**Which piece first.** Rarest first, so that no piece disappears from the swarm. *Endgame*: the last blocks
+are requested from several peers at once.
 
-### Pieces and blocks
+**Who gets uploads.** Tit-for-tat: every 10 seconds the peers that give the most get the upload slots. One
+slot rotates every 30 seconds so that new peers get a chance.
 
-The compressed data is treated as one long byte sequence and cut into equal pieces. Their size depends
-on the total (16 kB for small torrents). The SHA-1 hash of every piece goes into the metadata.
+**Tracker and DHT.** The tracker only keeps a list of who has which info-hash, never files. The DHT is the
+same list spread over the clients themselves, and works without a tracker.
 
-A piece is requested in blocks of 16 kB, possibly from several peers at once. When all its blocks have
-arrived, the piece is hashed. If the hash matches, the piece is written and offered to others. If not,
-it is discarded and downloaded again, and a peer that sent bad data is banned.
+## The code, step by step
 
-Chunks and pieces are different things. Chunks belong to compression, pieces to the transfer.
+### Sharing a file
 
-### Magnet links
+1. `create-dialog.component.ts` sends `POST /api/v1/jobs`. Files picked with Upload are first sent in 16 MB
+   slices (`api.service.ts` to `uploads.ts`).
+2. `JobRunner.run()` in `jobs.ts` goes through the files and calls `compressFile()` in `codec.ts`.
+3. `WorkerPool.ordered()` in `pool.ts` gives the chunks to the threads (`worker.ts`) and returns the results
+   in order. At most two tasks per thread wait, so memory use stays small for any file size.
+4. The threads hash the pieces. `buildInfo()` in `metainfo.ts` creates the metadata and its info-hash.
+5. `Session.addCreated()` in `session.ts` saves it and starts seeding. `buildMagnet()` creates the link.
 
-    magnet:?xt=urn:btih:<info-hash>&dn=<name>&tr=<tracker>&tr=<tracker>
+### Downloading from a magnet link
 
-The link contains no data and no file list. The info-hash is the SHA-1 of the metadata (names, sizes
-and piece hashes). Adding a link does the following:
+1. `AddUrlDialogComponent` sends `POST /api/v1/torrents`. `Session.addMagnet()` calls `parseMagnet()` and
+   creates a `Torrent` that waits for the file selection.
+2. `Torrent.tick()` runs every second: `announceTo()` asks the trackers, `searchDht()` the DHT, and
+   `connectMore()` connects to the peers found.
+3. `PeerSession` exchanges the handshake. `onMetadataMessage()` collects the metadata and checks it
+   against the info-hash.
+4. `add-dialog.component.ts` shows the files. OK calls `setFilePriority()` and starts the transfer.
+5. `fill()` asks `PieceManager.nextBlock()` what to request. `onBlock()` receives the data.
+6. `finishPiece()` checks the hash, `Storage.writePiece()` writes to disk, and `sendHave()` tells the other
+   peers that this piece is now available here.
+7. When a file is complete, `queueExtraction()` calls `decompressFile()`.
 
-1. Ask the trackers and the DHT who has this info-hash.
-2. Connect to those peers and request the metadata (BEP-9).
-3. Hash what arrived. If it does not equal the info-hash, it is false and is rejected.
-4. The metadata holds the hash of every piece, so from here all data can be verified as well.
+### Updating the screen
 
-One 20-byte hash therefore protects the whole download, even though it comes from strangers.
+The server sends its state every second over one open connection (`GET /api/v1/stream`, server-sent
+events). `store.service.ts` puts it into Angular signals, and only the changed parts are redrawn. The tabs
+load their own details through `poll.ts`.
 
-### One file out of many
+## Every file
 
-Each file covers a known range of pieces. Pieces of unselected files get priority 0 and are never
-requested. A piece on the border between two files is needed whole to check its hash, so the few bytes
-that belong to the unselected file are kept in the state folder, not in the download folder.
+### Server (`server/src`)
 
-### Choosing pieces and peers
-
-- **Rarest first**: pieces that few peers have are fetched first, so they do not disappear. Sequential
-  order is available for each torrent.
-- **Tit-for-tat**: every 10 seconds the peers that give the most get the upload slots. One extra slot
-  rotates every 30 seconds so that new peers get a chance.
-- **Endgame**: the last blocks are requested from several peers, and the slower copies are cancelled.
-
-## Code map
-
-| Folder | Contents |
+| File | Purpose |
 |---|---|
-| `server/src/bencode`, `torrent` | .torrent format, info-hash, magnet links |
-| `server/src/engine` | Peer connections, piece selection, choking, storage, speed limits |
-| `server/src/discovery` | Tracker client (UDP, HTTP), DHT |
-| `server/src/tracker` | Tracker server |
-| `server/src/compression` | Chunked gzip and worker threads |
-| `server/src/api`, `db` | REST API with live updates, MySQL and MongoDB access |
-| `server/src/tools` | Command line programs: generate, compress, decompress |
-| `client/src/app` | Angular interface |
+| `main.ts` | Starts one client: databases, session, web API |
+| `tracker-main.ts` | Starts the tracker and a DHT node that everybody knows |
+| `config.ts` | Reads and checks `.env` |
+| `session.ts` | All torrents of one client: add, remove, settings, extraction, restore after a restart |
+| `jobs.ts` | Create New Torrent: compress, hash, start seeding |
+| `uploads.ts` | Receives browser uploads, which can resume after an interruption |
+| `errors.ts` | Error type whose text may be shown to the user |
+| `api/server.ts` | REST API, live stream, access check |
+| `api/views.ts` | Turns internal objects into the JSON the interface needs |
+| `bencode/bencode.ts` | Bencode, the data format of torrents |
+| `torrent/magnet.ts` | Reads and writes magnet links |
+| `torrent/metainfo.ts` | Reads and writes `.torrent` files, makes file names safe, chooses the piece size |
+| `compression/format.ts` | Layout of the `.gz` blocks |
+| `compression/codec.ts` | Compresses and extracts a whole file |
+| `compression/pool.ts` | Distributes work to the threads |
+| `compression/worker.ts` | Code inside a thread: compress, extract, SHA-1 |
+| `engine/torrent.ts` | One torrent: finds peers, requests, checks, saves and seeds pieces |
+| `engine/peer-session.ts` | One connection: messages, choke and interest state |
+| `engine/wire.ts` | Handshake and message format |
+| `engine/piece-manager.ts` | Chooses the next block and collects blocks into pieces |
+| `engine/selection.ts` | Rarest-first and sequential order |
+| `engine/choker.ts` | Tit-for-tat |
+| `engine/storage.ts` | Maps pieces to files on disk |
+| `engine/bitfield.ts` | One bit per piece: have it or not |
+| `engine/rate.ts` | Speed limits and speed measurement |
+| `discovery/tracker-client.ts` | Asks trackers over HTTP and UDP |
+| `discovery/dht.ts` | DHT node (Kademlia) |
+| `tracker/server.ts` | Tracker: answers over HTTP and UDP |
+| `tracker/swarm-store.ts` | The tracker's list of peers in MongoDB |
+| `db/mysql.ts` | MySQL tables and queries |
+| `db/mongo.ts` | MongoDB collections; history expires by itself |
+| `tools/generate.ts` | Generates test data with a chosen compression ratio |
+| `tools/compress.ts` | Compression on the command line |
+| `tools/args.ts` | Sizes and progress line for the tools |
 
-`npm test` runs the tests. They start real clients and trackers on local ports.
+`server/test` contains 18 tests. `units.test.ts` checks single parts, `swarm.test.ts` runs real transfers,
+including a peer that sends false data. Start them with `npm test`.
 
-### Where the data is kept
+### Interface (`client/src/app`)
 
-- **MySQL**: torrents, their files and priorities, trackers, jobs and settings.
-- **MongoDB**: torrent metadata, piece history, logs, speed samples and the tracker's list of peers.
-  Everything except the metadata expires by itself after a while.
-- **Disk**: the shared and downloaded files, and a small `.resume` file for each torrent that records
-  which pieces are complete.
+| File | Purpose |
+|---|---|
+| `app.component.*` | Window: menus, toolbar, sidebar, status bar, drag and drop |
+| `torrent-list.component.ts` | Main list and its right-click menu |
+| `details.component.ts` | Lower pane with the tabs |
+| `tabs/files-tab`, `info-tab`, `peers-tab`, `trackers-tab`, `pieces-tab`, `speed-tab`, `logger-tab` | One tab each |
+| `tabs/piece-data.ts` | Decodes the piece map sent by the server |
+| `dialogs/create-dialog` | Create New Torrent |
+| `dialogs/add-dialog` | File selection before a download |
+| `dialogs/folder-picker` | Browses the disks of the computer |
+| `dialogs/preferences-dialog` | Settings |
+| `dialogs/small-dialogs` | Add from URL, Remove, Speed Limits, Label, About, messages |
+| `dialogs/window` | Frame shared by all dialogs |
+| `api.service.ts` | All calls to the client, including uploads |
+| `store.service.ts` | Shared state: live data, selection, filter, open dialog |
+| `poll.ts` | Reloads a value every second |
+| `models.ts` | Types of the data |
+| `format.ts` | Sizes, speeds, times and status text |
+| `dropped-files.ts` | Reads dropped files and folders |
+| `icon.component.ts`, `resizable.directive.ts` | Icons, resizable columns |
+| `app.config.ts` | Angular start-up settings |
 
-### Not implemented
+### Other
 
-uTP, encrypted connections, automatic router port forwarding, local peer discovery,
-and BitTorrent v2 hashes.
+| File | Purpose |
+|---|---|
+| `scripts/start.mjs` | `npm start`: runs the tracker and the clients |
+| `scripts/jenkins.mjs` | `npm run jenkins`: downloads and runs Jenkins |
+| `Jenkinsfile` | Steps of the pipeline |
+| `jenkins/casc.yaml`, `plugins.txt` | Jenkins settings, job and plugins |
+| `vercel.json` | How Vercel builds the interface |
 
-## Using two computers
-
-By default everything listens on 127.0.0.1 and is invisible to the network. To exchange data between
-computers in the same network, set on each one in `.env`:
-
-- `BIND_ADDRESS=0.0.0.0`
-- in `TRACKERS` and `DHT_BOOTSTRAP`, the address of the computer that runs the tracker instead of 127.0.0.1
-
-Allow ports 6881, 6882, 6969 and 6970 in the firewall. The client has no login, so its API always
-stays limited to the computer it runs on.
+On disk, `data/<client>/` contains `shared` (compressed files being shared), `downloads`, `staging`
+(browser uploads in progress) and `state` (which pieces are complete).
 
 ## Deployment
 
-Live address: https://utorrent-clone.vercel.app
-
-The project has two halves, and only one of them is on the internet.
-
-| Part | Where it runs | Why |
-|---|---|---|
-| Web interface (Angular) | Vercel | After the build it is only HTML, CSS and JavaScript files, which Vercel hands to the browser |
-| Client, tracker, MySQL, MongoDB | Your own computer | They run all the time, keep TCP and UDP connections open and store files of many GB. Vercel does not offer that |
-
-No containers are involved. Node.js, the databases and Jenkins run directly on the computer.
-
-### What happens when the live address is opened
-
-    1. browser  <--  Vercel                            the page: HTML, CSS, JavaScript
-    2. browser  <->  http://localhost:3001             the client on the same computer (npm start)
-    3. client   <->  tracker and other clients         BitTorrent
-
-1. The browser downloads the page from Vercel. Vercel's work ends here.
-2. The page now runs in the browser and calls the client on that same computer. The torrent list, the
-   progress and every button use this connection.
-3. The client does the real work: compressing, hashing, uploading and downloading.
-
-Torrents, files and magnet links therefore never pass through Vercel. On a computer where the client is
-not running, the page opens but shows "No client found". The interface at http://localhost:3001 is the
-same one, delivered by the client instead of by Vercel, and works without internet access.
-
-### Using the live address
-
-1. Set `WEB_ORIGIN=https://utorrent-clone.vercel.app` in `.env` and run `npm start`.
-2. Open the live address. Chrome asks whether the page may access the local network: allow it.
-3. The page shows peer1. Add `?client=3002` to the address for peer2.
-
-`WEB_ORIGIN` lets that address control the client, including reading and deleting files. Every other web
-site is refused. Clear the setting before deleting the Vercel project, because someone else could then
-take the name.
-
-### How a new version gets there
-
-Jenkins is a program that repeats the same steps for every change, so nobody has to deploy by hand. It
-runs on your own computer too.
-
     git push  ->  GitHub  ->  Jenkins: Install, Build, Test, Deploy, Check  ->  Vercel
 
-| Step | What happens |
-|---|---|
-| Detect | Jenkins asks GitHub every two minutes whether `main` has a new commit, and downloads it |
-| Install | Downloads the packages of the server and the interface |
-| Build | Compiles both. This finds type errors |
-| Test | Runs `npm test` |
-| Deploy | `vercel deploy --prod` sends the source code to Vercel. Vercel builds the interface and moves the live address to the new version |
-| Check | Opens the live address and expects an answer without an error |
+Jenkins runs on your own computer and asks GitHub every two minutes for a new commit on `main`. If a test
+fails, nothing is deployed and the live page stays as it was. Only the interface is deployed; the client
+on this computer is updated with `git pull`, `npm run setup` and `npm start`.
 
-If a step fails, the following ones are skipped. When the tests fail, nothing is deployed and the live
-site stays as it was. Vercel's own automatic deployment is switched off in `vercel.json`, because it
-would publish a commit without waiting for the tests.
+To set it up (Windows):
 
-This updates only the interface on Vercel. For a change in the server, run `git pull`, `npm run setup`
-and `npm start` on the computer where the client runs.
+1. `npm install --global vercel@latest`, then `vercel login`.
+2. Fill in `WEB_ORIGIN` and the Jenkins and Vercel lines in `.env`.
+3. `npm run jenkins` and keep the window open. Open http://localhost:8090, user `admin`. The password is in
+   `JENKINS_DIR\secrets\JENKINS_ADMIN_PASSWORD`.
 
-### Setting up Jenkins
+## Security and limits
 
-1. `npm install --global vercel@latest`, then `vercel login`. Jenkins deploys with this sign-in. On a
-   computer without one, set the environment variable `VERCEL_TOKEN` instead.
-2. Fill in the Jenkins and Vercel lines of `.env`.
-3. `npm run jenkins`, and keep the window open: commits are only noticed while Jenkins runs. The first
-   run downloads Jenkins, Java 21 and the plugins to `JENKINS_DIR`. It requires Windows.
-4. Open http://localhost:8090 and sign in as `admin`. The password is generated at the first start and
-   stored in `JENKINS_DIR\secrets\JENKINS_ADMIN_PASSWORD`. To change it, edit that file and restart.
-
-| File | Contents |
-|---|---|
-| `vercel.json` | How Vercel builds the interface |
-| `Jenkinsfile` | The steps of the pipeline |
-| `jenkins/casc.yaml` | Jenkins settings, user and job, applied at every start |
-| `jenkins/plugins.txt` | Plugins |
-| `scripts/jenkins.mjs` | Downloads and starts Jenkins |
-
-Jenkins runs the code of every commit on `main` with the rights of the user who started it, so only
-trusted people should be able to push there.
-
-## Notes
-
-- Downloads are stored in `data/<client>/downloads`, compressed files being shared in
-  `data/<client>/shared`. Sharing a 20 GB file and downloading it on the same computer needs about
-  42 GB including the original.
-- `npm audit` reports an advisory for the MongoDB driver. It concerns SRV addresses and OIDC login,
-  which this project does not use.
+- The client has no login, so its API is reachable only from the same computer. The page in `WEB_ORIGIN`
+  gets full control of it, including deleting files. Clear the setting before deleting the Vercel project.
+- Jenkins runs the code of every commit on `main`, so only trusted people should be able to push there.
+- Everything listens on 127.0.0.1. To use two computers, set `BIND_ADDRESS=0.0.0.0` on both, put the
+  address of the tracker's computer into `TRACKERS` and `DHT_BOOTSTRAP`, and open ports 6881, 6882, 6969
+  and 6970 in the firewall.
+- Not implemented: uTP, encrypted connections, router port forwarding, local peer discovery, BitTorrent v2.
+- `npm audit` reports an advisory for the MongoDB driver (SRV addresses and OIDC login), which this project
+  does not use.
